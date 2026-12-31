@@ -17,6 +17,9 @@ def default_store_path() -> Path:
     return Path(base) / "awvt" / "qwen_oauth.json"
 
 
+AUTH_HEADER = "Authorization"
+
+
 class TokenStore:
     def __init__(self, path: str | Path | None = None):
         self.path = Path(path) if path else default_store_path()
