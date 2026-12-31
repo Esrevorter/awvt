@@ -1,0 +1,30 @@
+# awvt scan configuration example.
+# ONLY scan systems you are explicitly authorized to test.
+authorization:
+  confirmed: false          # set true after you have written authorization
+  owner: ""                 # who authorized this scan (name / team)
+  reference: ""             # ticket, contract or engagement reference
+scope:
+  targets:
+    - "http://127.0.0.1:8000/"
+  allowed_hosts: []         # extra hosts, optionally "host:port"
+  allow_subdomains: false
+  exclude_paths: ["/logout"]
+  max_pages: 50
+  max_depth: 3
+  max_params: 40
+  request_budget: 500
+  respect_robots: true
+  verify_tls: true
+limits:
+  requests_per_second: 5
+  concurrency: 4
+  timeout_seconds: 15
+profile: safe               # passive | safe | extended
+active:
+  allow_form_post: false    # POST forms are never submitted by default
+  time_probe_seconds: 3     # extended profile only, capped at 5
+  max_time_probe_params: 5
+report:
+  out_dir: reports
+  formats: [json, markdown]
