@@ -1,2 +1,187 @@
-# awvt
-Agentic web vulnerability testing framework with authorization guardrails and non-destructive probes (Python)
+# awvt — Agentic Web Vulnerability Testing
+
+A Python framework for **authorized** web application security testing. An autonomous
+agent crawls an in-scope target, fingerprints it, plans checks from what it observes,
+executes non-destructive probes, and produces JSON + Markdown reports with a full
+decision log.
+
+> **Authorization required.** Only scan systems you own or have explicit written
+> permission to test. The framework refuses to run unless the config names an
+> authorizing party (`authorization.confirmed` + `authorization.owner`) **and** the
+> operator passes `--authorize`. Unauthorized scanning is illegal in most jurisdictions.
+
+## How it works
+
+```
+                ┌────────────────────────────────────────────────────┐
+                │                      Agent                         │
+                │                                                    │
+ authorize ──►  │  crawl ──► fingerprint ──► plan ──► execute ──► report
+ (double gate)  │   │                        ▲          │            │
+                │   │ robots.txt             │ advisor  │ findings   │
+                │   │ links + forms          │ (opt.)   ▼            │
+                │   └── params ──────────────┘   ┌─────────────┐     │
+                └────────────────────────────────│ ScopeGuard  │─────┘
+                                                 │ rate limit  │
+                                                 │ req. budget │
+                                                 └─────────────┘
+```
+
+- **Crawl**: same-scope BFS over links and GET forms; collects injectable parameters.
+  `robots.txt` disallows are honored by default.
+- **Fingerprint**: passive technology signals (Server, X-Powered-By, cookies, meta generator).
+- **Plan**: a deterministic policy engine selects checks based on observations
+  (e.g. redirect-like parameter names get open-redirect probes). Every decision is
+  logged with its reason. An optional `Advisor` hook (LLM or human) can revise the
+  plan but cannot exceed the configured profile or scope.
+- **Execute**: all traffic passes one hardened HTTP client — host/port/path allowlist,
+  token-bucket rate limit, concurrency cap, hard request budget, manual redirect
+  following that never leaves scope, and a full exchange log.
+
+## Checks
+
+| Check | Kind | Min profile | Detects |
+|---|---|---|---|
+| `headers` | passive | passive | Missing CSP / HSTS / nosniff / frame / referrer protections; version banners |
+| `cookies` | passive | passive | Missing HttpOnly / Secure / SameSite |
+| `disclosure` | passive | passive | Stack traces, debug consoles, SQL/PHP errors in bodies |
+| `tls` | passive | passive | Expired/untrusted certs, legacy TLS 1.0/1.1 (HTTPS targets) |
+| `cors` | active | safe | Origin reflection, credentialed wildcard CORS |
+| `sensitive_files` | active | safe | Exposed `.git`, `.env`, backups, status pages; directory listing |
+| `methods` | active | safe | Risky methods via OPTIONS; TRACE reflection (XST) |
+| `reflection` | active | safe | Reflected XSS via unique angle-bracket canaries; script-context reflection |
+| `sqli` | active | safe | Error-based SQL injection via quote probes |
+| `ssti` | active | safe | Template injection via harmless arithmetic canary (`1337*1337`) |
+| `crlf` | active | safe | Response header injection via CRLF canary |
+| `redirect` | active | safe | Open redirect (server- and client-side) using a `.invalid` canary URL |
+| `traversal` | active | safe | Path traversal via read-only probes for well-known system files |
+| `sqli_time` | active | extended | Time-based blind SQLi, capped delays, double-confirmed, marked *suspected* |
+
+Profiles: `passive` (observe only, zero injected payloads) → `safe` (adds non-destructive
+probes) → `extended` (adds time-based confirmation). Default: `safe`.
+
+## Safety guarantees
+
+- **Double authorization gate**: config attestation + explicit `--authorize` flag.
+- **Hard scope boundary**: every request (including redirects and discovered links)
+  must pass the host/port/path allowlist. Off-scope redirects are inspected, never followed.
+- **Non-destructive by design**: read-only requests; harmless canaries; no data
+  modification; POST forms are never submitted (`allow_form_post` exists but defaults
+  to false and is intentionally conservative); no OS command execution; no brute force.
+- **Bounded load**: requests/second, concurrency, total request budget, capped
+  time-probe delays (≤ 5 s), page/depth/parameter caps.
+- **Auditability**: every request and every agent decision is logged into the report.
+
+## Install
+
+```bash
+pip install -e .            # from a checkout
+# requires Python >= 3.10, httpx, PyYAML
+```
+
+## Quickstart (local demo)
+
+```bash
+# 1. run the intentionally vulnerable demo app (localhost only)
+python examples/demo_app.py 8000
+
+# 2. generate a config and fill in authorization + targets
+awvt init -o scope.yaml
+#    set authorization.confirmed: true, authorization.owner: "your name/team"
+#    set scope.targets: ["http://127.0.0.1:8000/"]
+
+# 3. preview the plan without sending anything
+awvt scan -c scope.yaml --dry-run
+
+# 4. run the scan
+awvt scan -c scope.yaml --authorize --profile extended
+```
+
+See [docs/sample-report.md](docs/sample-report.md) for a real report produced against
+the demo app (24 findings across 13 check categories).
+
+## CLI
+
+```
+awvt init [-o scope.yaml] [--force]     write a config template
+awvt checks                             list checks and their minimum profiles
+awvt scan -c scope.yaml [--authorize] [--profile passive|safe|extended]
+          [--dry-run] [--out DIR] [--fail-on none|info|low|medium|high|critical]
+```
+
+Exit codes: `0` success (or findings below `--fail-on`), `1` findings at/above
+`--fail-on` (default `high`), `2` config/authorization error.
+
+## Configuration
+
+See [scope.example.yaml](scope.example.yaml). Key sections:
+
+- `authorization`: `confirmed`, `owner`, `reference` (engagement/ticket).
+- `scope`: `targets`, `allowed_hosts`, `allow_subdomains`, `exclude_paths`,
+  `max_pages`, `max_depth`, `max_params`, `request_budget`, `respect_robots`, `verify_tls`.
+- `limits`: `requests_per_second`, `concurrency`, `timeout_seconds`.
+- `profile`: `passive` | `safe` | `extended`.
+- `active`: `time_probe_seconds` (1–5), `max_time_probe_params`.
+- `report`: `out_dir`, `formats` (`json`, `markdown`).
+
+## Extending
+
+Add a check module in `awvt/checks/`:
+
+```python
+from .base import Check, ScanContext, register
+from ..models import Finding, Severity
+
+@register
+class MyCheck(Check):
+    id = "my_check"
+    title = "My custom check"
+    kind = "active"
+    min_profile = "safe"
+
+    async def run(self, ctx: ScanContext, **args) -> list[Finding]:
+        resp = await ctx.client.get(ctx.origins[0] + "/whatever")
+        ...
+```
+
+Import it in `awvt/checks/__init__.py`. The planner, CLI listing, and reports pick it
+up automatically. All requests through `ctx.client` remain scope- and budget-enforced.
+
+### Advisor hook (optional LLM integration)
+
+```python
+class MyAdvisor:
+    def review(self, observations: dict, plan: list) -> list:
+        # observations: tech fingerprints, crawled URLs, discovered params
+        # return a revised plan; entries are re-validated against registry + profile
+        return plan
+
+Agent(cfg, authorize=True, advisor=MyAdvisor()).scan()
+```
+
+The core agent is fully deterministic and works offline; the advisor is strictly optional.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+python -m pytest tests/ -q
+```
+
+The test suite runs the agent against a local intentionally vulnerable app
+(`examples/demo_app.py`) and asserts detection of every check category, scope
+enforcement, robots handling, the authorization gate, budget stops, and that the
+passive profile injects zero payloads.
+
+## Limitations
+
+- Detection, not exploitation: findings are evidence-backed signals, not proofs of
+  exploitability. Time-based findings are marked *suspected* and need manual verification.
+- No authentication/session handling, no JavaScript rendering, no API schema fuzzing,
+  no stored-XSS or second-order detection yet.
+- `robots.txt` disallows are applied as path prefixes across origins (conservative).
+- Single-node scanning; the request budget is per scan, not per time window.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Use responsibly and only against authorized targets.
