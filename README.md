@@ -71,6 +71,8 @@ probes) → `extended` (adds time-based confirmation). Default: `safe`.
 - **Bounded load**: requests/second, concurrency, total request budget, capped
   time-probe delays (≤ 5 s), page/depth/parameter caps.
 - **Auditability**: every request and every agent decision is logged into the report.
+- **Advisor data minimization**: the optional LLM advisor receives only fingerprints,
+  page paths, and parameter names — never bodies, cookies, or parameter values.
 
 ## Install
 
@@ -105,8 +107,11 @@ the demo app (24 findings across 13 check categories).
 ```
 awvt init [-o scope.yaml] [--force]     write a config template
 awvt checks                             list checks and their minimum profiles
+awvt login                              Qwen OAuth sign-in (device flow, Plus/Pro)
+awvt logout                             revoke and remove stored Qwen credentials
 awvt scan -c scope.yaml [--authorize] [--profile passive|safe|extended]
-          [--dry-run] [--out DIR] [--fail-on none|info|low|medium|high|critical]
+          [--advisor none|qwen|qwen-api] [--dry-run] [--out DIR]
+          [--fail-on none|info|low|medium|high|critical]
 ```
 
 Exit codes: `0` success (or findings below `--fail-on`), `1` findings at/above
@@ -123,6 +128,8 @@ See [scope.example.yaml](scope.example.yaml). Key sections:
 - `profile`: `passive` | `safe` | `extended`.
 - `active`: `time_probe_seconds` (1–5), `max_time_probe_params`.
 - `report`: `out_dir`, `formats` (`json`, `markdown`).
+- `advisor`: `provider` (`none` | `qwen` | `qwen-api`), `model`, `base_url`,
+  `api_key_env`, `timeout_seconds`.
 
 ## Extending
 
@@ -147,19 +154,44 @@ class MyCheck(Check):
 Import it in `awvt/checks/__init__.py`. The planner, CLI listing, and reports pick it
 up automatically. All requests through `ctx.client` remain scope- and budget-enforced.
 
-### Advisor hook (optional LLM integration)
+### LLM advisor (Qwen)
 
-```python
-class MyAdvisor:
-    def review(self, observations: dict, plan: list) -> list:
-        # observations: tech fingerprints, crawled URLs, discovered params
-        # return a revised plan; entries are re-validated against registry + profile
-        return plan
+The deterministic plan can be revised by a Qwen model. The advisor may only
+reorder, prune, or re-justify checks already in the plan — it cannot add checks,
+change scope, or exceed the profile (the agent re-validates every entry).
 
-Agent(cfg, authorize=True, advisor=MyAdvisor()).scan()
+**Option A — Qwen OAuth (subscription):** requires a Qwen account with an active
+Plus/Pro plan from chat.qwen.ai. Uses the same device flow as Qwen Code
+(`auth.qwen.ai`), then calls `https://api.qwen.ai/compatible-mode/v1`
+(default model `qwen3.8-max`).
+
+```bash
+awvt login                              # browser sign-in, device code flow
+awvt scan -c scope.yaml --authorize --advisor qwen
+awvt logout                             # revoke + delete stored tokens
 ```
 
-The core agent is fully deterministic and works offline; the advisor is strictly optional.
+Tokens are stored at `~/.config/awvt/qwen_oauth.json` (mode 0600), refreshed
+automatically, and never sent to scan targets or written to reports.
+
+**Option B — API key (headless/CI):** any DashScope/QwenCloud OpenAI-compatible key:
+
+```bash
+export DASHSCOPE_API_KEY="<your-api-key>"
+awvt scan -c scope.yaml --authorize --advisor qwen-api
+```
+
+Defaults to DashScope compatible-mode with `qwen-plus`; override via the
+`advisor` config section (`model`, `base_url`, `api_key_env`, `timeout_seconds`).
+
+**Privacy & robustness:** only tech fingerprints, page paths (query strings
+stripped), and parameter names are sent to the model — never response bodies,
+cookies, header values, or parameter values. Any auth/network/parse failure
+falls back to the deterministic plan and is recorded in the decision log.
+
+**Custom advisor:** implement `review(observations, plan) -> list[PlannedCheck]`
+and pass it to `Agent(cfg, authorize=True, advisor=MyAdvisor())`. The core agent
+remains fully deterministic and offline when no advisor is configured.
 
 ## Development
 
