@@ -193,6 +193,10 @@ falls back to the deterministic plan and is recorded in the decision log.
 and pass it to `Agent(cfg, authorize=True, advisor=MyAdvisor())`. The core agent
 remains fully deterministic and offline when no advisor is configured.
 
+See [docs/sample-report-advisor.md](docs/sample-report-advisor.md) for a live
+Qwen-advisor-guided scan: the model reordered checks by observed attack surface
+and re-justified each one from the fingerprints and page paths.
+
 ## Development
 
 ```bash
