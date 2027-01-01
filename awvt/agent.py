@@ -62,10 +62,14 @@ class Agent:
         log("scope", "enforced",
             f"hosts={sorted(scope.allowed)} exclude_paths={scope.exclude_paths} "
             f"budget={cfg.scope.request_budget} rps={cfg.limits.requests_per_second}")
+        if cfg.active.allow_form_post:
+            log("forms", "POST submission enabled",
+                "active.allow_form_post=true; POST forms probed with harmless canaries")
         try:
             crawl_result = await crawl(
                 client, scope, cfg.scope,
                 on_page=lambda url, status, depth: emit("crawl", f"[{status}] {url}"),
+                allow_post=cfg.active.allow_form_post,
             )
             pages, params = crawl_result.pages, crawl_result.params
             log("crawl", f"{len(pages)} page(s)",
