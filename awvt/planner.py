@@ -82,6 +82,7 @@ class Planner:
             ("methods", {"origins": origins}, "OPTIONS/TRACE method enumeration per origin"),
             ("reflection", {"params": params}, f"{len(params)} injectable parameter(s) discovered -> unescaped-reflection (XSS) canaries"),
             ("sqli", {"params": params}, f"{len(params)} parameter(s) -> quote-based SQL error probes"),
+            ("sqli_boolean", {"params": params}, f"{len(params)} parameter(s) -> true/false condition differential (blind SQLi)"),
             ("ssti", {"params": params}, f"{len(params)} parameter(s) -> arithmetic template canaries"),
             ("crlf", {"params": params}, f"{len(params)} parameter(s) -> response-header injection canary"),
             ("redirect", {"params": redirect_params}, f"redirect-like parameters: {', '.join(sorted({p.name for p in redirect_params})) or 'none'}"),
