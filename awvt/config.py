@@ -65,7 +65,7 @@ class AdvisorCfg:
     model: str = ""
     base_url: str = ""
     api_key_env: str = "DASHSCOPE_API_KEY"
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 60.0
 
 
 @dataclass
