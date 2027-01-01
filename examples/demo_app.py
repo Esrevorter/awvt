@@ -22,9 +22,21 @@ HOME = """<html><head><title>Demo App</title></head><body>
 <a href="/echo?msg=hi">echo</a>
 <a href="/trace">debug</a>
 <a href="/private">private</a>
+<a href="/items?id=1">items</a>
+<a href="/app.js">script</a>
 <a href="https://external-target.invalid/x">external</a>
 <a href="http://127.0.0.1:9/other">other port</a>
 <form action="/search" method="get"><input name="q" value=""></form>
+<form action="/filter" method="get">
+  <select name="category"><option value="all">All</option><option value="news">News</option></select>
+  <textarea name="note">default note</textarea>
+</form>
+<form action="/login" method="post">
+  <input type="hidden" name="csrf" value="token123">
+  <input name="username" value="">
+  <input name="password" type="password" value="">
+  <input type="submit" value="Log in">
+</form>
 <form action="/submit" method="post"><input name="comment" value=""></form>
 </body></html>"""
 
@@ -32,6 +44,7 @@ HOME = """<html><head><title>Demo App</title></head><body>
 class VulnApp:
     def __init__(self, port: int = 0):
         self.requests: list[tuple[str, str, dict]] = []
+        self.post_bodies: list[str] = []
         app = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -110,7 +123,56 @@ class VulnApp:
                 elif path == "/.env":
                     self._send(200, "APP_MODE=demo\nDEMO_FLAG=awvt-self-test\n", ctype="text/plain")
                 elif path == "/robots.txt":
-                    self._send(200, "User-agent: *\nDisallow: /private\n", ctype="text/plain")
+                    host = self.headers.get("Host", "127.0.0.1")
+                    self._send(
+                        200,
+                        f"User-agent: *\nDisallow: /private\nSitemap: http://{host}/sitemap.xml\n",
+                        ctype="text/plain",
+                    )
+                elif path == "/sitemap.xml":
+                    host = self.headers.get("Host", "127.0.0.1")
+                    self._send(
+                        200,
+                        f"<urlset><url><loc>http://{host}/sitemap-page</loc></url></urlset>",
+                        ctype="application/xml",
+                    )
+                elif path == "/sitemap-page":
+                    self._send(200, "<html><body>page found via sitemap</body></html>")
+                elif path == "/app.js":
+                    self._send(
+                        200,
+                        'fetch("/api/items?filter=x");\nvar hidden = "/hidden-page";\n',
+                        ctype="application/javascript",
+                    )
+                elif path == "/hidden-page":
+                    self._send(200, "<html><body>hidden page discovered via JS</body></html>")
+                elif path == "/api/items":
+                    self._send(200, f"<html><body>items filtered by {q('filter')}</body></html>")
+                elif path == "/filter":
+                    self._send(200, f"<html><body>filtered: {q('category')} / {q('note')}</body></html>")
+                elif path == "/items":
+                    ident = q("id", "1")
+                    if "SLEEP(" in ident:
+                        match = re.search(r"SLEEP\((\d+)\)", ident)
+                        time.sleep(min(int(match.group(1)), 3) if match else 0)
+                    if "1=2" in ident:
+                        self._send(200, "<html><body>no items</body></html>")
+                    else:
+                        self._send(
+                            200,
+                            "<html><body><ul><li>item one</li><li>item two</li>"
+                            "<li>item three</li><li>item four</li></ul></body></html>",
+                        )
+                elif path == "/search.bak":
+                    self._send(200, "<?php // legacy search source\n$conn = db_connect();\n", ctype="text/plain")
+                elif path == "/db.sql":
+                    self._send(200, "CREATE TABLE users (id INT, name TEXT);\n", ctype="text/plain")
+                elif path == "/.svn/wc.db":
+                    self._send(200, "SQLite format 3\x00\x10\x00", ctype="application/octet-stream")
+                elif path == "/actuator/health":
+                    self._send(200, '{"status":"UP"}', ctype="application/json")
+                elif path == "/admin/":
+                    self._send(200, "<html><head><title>Admin Panel</title></head><body>admin area</body></html>")
                 elif path == "/private":
                     self._send(200, "secret area")
                 elif path == "/uploads/":
@@ -129,7 +191,19 @@ class VulnApp:
 
             def do_POST(self):
                 self._record()
-                self._send(200, "posted")
+                parts = urlsplit(self.path)
+                length = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(length).decode(errors="replace") if length else ""
+                app.post_bodies.append(body)
+                if parts.path == "/login":
+                    fields = parse_qs(body, keep_blank_values=True)
+                    username = fields.get("username", [""])[0]
+                    if "'" in username or '"' in username:
+                        self._send(500, "<html><body>You have an error in your SQL syntax near ''</body></html>")
+                    else:
+                        self._send(200, f"<html><body>Login failed for {username}</body></html>")
+                else:
+                    self._send(200, "posted")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.port = self.server.server_address[1]
