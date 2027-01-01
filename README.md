@@ -27,7 +27,10 @@ decision log.
                                                  └─────────────┘
 ```
 
-- **Crawl**: same-scope BFS over links and GET forms; collects injectable parameters.
+- **Crawl**: same-scope BFS over links, GET forms, `sitemap.xml` and robots-listed
+  sitemaps, plus URLs mined from same-scope JavaScript. Collects injectable
+  parameters from query strings, GET forms (including select/textarea/hidden
+  fields) and — only when `active.allow_form_post: true` — POST forms.
   `robots.txt` disallows are honored by default.
 - **Fingerprint**: passive technology signals (Server, X-Powered-By, cookies, meta generator).
 - **Plan**: a deterministic policy engine selects checks based on observations
@@ -47,15 +50,16 @@ decision log.
 | `disclosure` | passive | passive | Stack traces, debug consoles, SQL/PHP errors in bodies |
 | `tls` | passive | passive | Expired/untrusted certs, legacy TLS 1.0/1.1 (HTTPS targets) |
 | `cors` | active | safe | Origin reflection, credentialed wildcard CORS |
-| `sensitive_files` | active | safe | Exposed `.git`, `.env`, backups, status pages; directory listing |
+| `sensitive_files` | active | safe | Exposed `.git`/`.env`/SQL dumps/archives, admin & debug endpoints, listings; backup files derived from crawled pages |
 | `methods` | active | safe | Risky methods via OPTIONS; TRACE reflection (XST) |
 | `reflection` | active | safe | Reflected XSS via unique angle-bracket canaries; script-context reflection |
-| `sqli` | active | safe | Error-based SQL injection via quote probes |
+| `sqli` | active | safe | Error-based SQLi across quote contexts (`'`, `"`, `')`, `")`) with DBMS fingerprinting |
+| `sqli_boolean` | active | extended | Boolean-based blind SQLi via true/false condition differential, marked *suspected* |
 | `ssti` | active | safe | Template injection via harmless arithmetic canary (`1337*1337`) |
 | `crlf` | active | safe | Response header injection via CRLF canary |
 | `redirect` | active | safe | Open redirect (server- and client-side) using a `.invalid` canary URL |
 | `traversal` | active | safe | Path traversal via read-only probes for well-known system files |
-| `sqli_time` | active | extended | Time-based blind SQLi, capped delays, double-confirmed, marked *suspected* |
+| `sqli_time` | active | extended | Time-based blind SQLi (string + numeric contexts), capped delays, double-confirmed, marked *suspected* |
 
 Profiles: `passive` (observe only, zero injected payloads) → `safe` (adds non-destructive
 probes) → `extended` (adds time-based confirmation). Default: `safe`.
@@ -65,9 +69,11 @@ probes) → `extended` (adds time-based confirmation). Default: `safe`.
 - **Double authorization gate**: config attestation + explicit `--authorize` flag.
 - **Hard scope boundary**: every request (including redirects and discovered links)
   must pass the host/port/path allowlist. Off-scope redirects are inspected, never followed.
-- **Non-destructive by design**: read-only requests; harmless canaries; no data
-  modification; POST forms are never submitted (`allow_form_post` exists but defaults
-  to false and is intentionally conservative); no OS command execution; no brute force.
+- **Non-destructive by design**: read-only requests; harmless canaries; no OS
+  command execution; no brute force. POST forms are **never submitted unless you
+  explicitly set `active.allow_form_post: true`** — POST can change server state,
+  so enable it only where that is acceptable; probes still use harmless canary
+  values and preserve hidden/CSRF fields.
 - **Bounded load**: requests/second, concurrency, total request budget, capped
   time-probe delays (≤ 5 s), page/depth/parameter caps.
 - **Auditability**: every request and every agent decision is logged into the report.
@@ -130,7 +136,8 @@ See [scope.example.yaml](scope.example.yaml). Key sections:
   `max_pages`, `max_depth`, `max_params`, `request_budget`, `respect_robots`, `verify_tls`.
 - `limits`: `requests_per_second`, `concurrency`, `timeout_seconds`.
 - `profile`: `passive` | `safe` | `extended`.
-- `active`: `time_probe_seconds` (1–5), `max_time_probe_params`.
+- `active`: `allow_form_post` (default false), `time_probe_seconds` (1–5),
+  `max_time_probe_params`.
 - `report`: `out_dir`, `formats` (`json`, `markdown`).
 - `advisor`: `provider` (`none` | `qwen` | `qwen-api`), `model`, `base_url`,
   `api_key_env`, `timeout_seconds`.
@@ -219,6 +226,8 @@ passive profile injects zero payloads.
   exploitability. Time-based findings are marked *suspected* and need manual verification.
 - No authentication/session handling, no JavaScript rendering, no API schema fuzzing,
   no stored-XSS or second-order detection yet.
+- Request-body injection covers form encodings (urlencoded/multipart); no JSON
+  body fuzzing yet.
 - `robots.txt` disallows are applied as path prefixes across origins (conservative).
 - Single-node scanning; the request budget is per scan, not per time window.
 
