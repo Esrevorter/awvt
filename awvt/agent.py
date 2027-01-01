@@ -10,6 +10,7 @@ from .models import Decision, ScanResult
 from .planner import Advisor, Planner
 from .recon import fingerprint
 from .scope import ScopeGuard
+from .utils import base_url
 
 
 class Agent:
@@ -63,12 +64,17 @@ class Agent:
             plan = planner.plan_passive(origins, len(pages)) + planner.plan_active(origins, params)
             if self.advisor is not None:
                 observations = {
+                    "profile": cfg.profile,
                     "tech": result.tech,
-                    "pages": [p.url for p in pages],
+                    "pages": sorted({base_url(p.url) for p in pages}),
                     "params": [{"url": p.url, "name": p.name} for p in params],
                 }
                 plan = planner.validate_plan(self.advisor.review(observations, plan))
-                log("advisor", "plan revised", f"{len(plan)} check(s) after advisor review")
+                note = getattr(self.advisor, "last_error", None)
+                if note:
+                    log("advisor", "fallback to deterministic plan", note)
+                else:
+                    log("advisor", "plan revised", f"{len(plan)} check(s) after advisor review")
             for planned in plan:
                 log("plan", planned.check_id, planned.reason)
             for planned in plan:

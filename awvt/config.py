@@ -60,12 +60,22 @@ class ReportCfg:
 
 
 @dataclass
+class AdvisorCfg:
+    provider: str = "none"  # none | qwen (OAuth subscription) | qwen-api (API key)
+    model: str = ""
+    base_url: str = ""
+    api_key_env: str = "DASHSCOPE_API_KEY"
+    timeout_seconds: float = 30.0
+
+
+@dataclass
 class Config:
     authorization: Authorization = field(default_factory=Authorization)
     scope: ScopeCfg = field(default_factory=ScopeCfg)
     limits: Limits = field(default_factory=Limits)
     active: ActiveCfg = field(default_factory=ActiveCfg)
     report: ReportCfg = field(default_factory=ReportCfg)
+    advisor: AdvisorCfg = field(default_factory=AdvisorCfg)
     profile: str = "safe"
 
 
@@ -85,7 +95,7 @@ def load_config(path: str | Path) -> Config:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ConfigError("config file must contain a YAML mapping")
-    known = {"authorization", "scope", "limits", "active", "report", "profile"}
+    known = {"authorization", "scope", "limits", "active", "report", "advisor", "profile"}
     unknown = set(raw) - known
     if unknown:
         raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
@@ -95,6 +105,7 @@ def load_config(path: str | Path) -> Config:
         limits=_build(Limits, raw.get("limits"), "limits"),
         active=_build(ActiveCfg, raw.get("active"), "active"),
         report=_build(ReportCfg, raw.get("report"), "report"),
+        advisor=_build(AdvisorCfg, raw.get("advisor"), "advisor"),
         profile=raw.get("profile", "safe"),
     )
     validate(cfg)
@@ -125,3 +136,7 @@ def validate(cfg: Config) -> None:
         raise ConfigError("scope.request_budget must be >= 1")
     if cfg.active.time_probe_seconds < 1 or cfg.active.time_probe_seconds > 5:
         raise ConfigError("active.time_probe_seconds must be between 1 and 5")
+    if cfg.advisor.provider not in ("none", "qwen", "qwen-api"):
+        raise ConfigError("advisor.provider must be one of: none, qwen, qwen-api")
+    if cfg.advisor.timeout_seconds <= 0:
+        raise ConfigError("advisor.timeout_seconds must be > 0")
