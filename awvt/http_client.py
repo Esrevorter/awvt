@@ -61,6 +61,8 @@ class HttpClient:
         *,
         headers: dict | None = None,
         content: bytes | None = None,
+        data: dict | None = None,
+        files: dict | None = None,
         follow: bool = True,
     ) -> HttpResponse | None:
         current = url
@@ -69,7 +71,7 @@ class HttpClient:
             reason = self.scope.rejection_reason(current)
             if reason:
                 raise OutOfScope(f"{current}: {reason}")
-            resp = await self._send(method, current, headers, content)
+            resp = await self._send(method, current, headers, content, data, files)
             if resp is None:
                 return None
             if follow and resp.status in REDIRECT_CODES and hops < MAX_REDIRECTS:
@@ -79,12 +81,18 @@ class HttpClient:
                     if self.scope.in_scope(nxt):
                         current = nxt
                         hops += 1
-                        method, content = "GET", None
+                        method, content, data, files = "GET", None, None, None
                         continue
             return resp
 
     async def _send(
-        self, method: str, url: str, headers: dict | None, content: bytes | None
+        self,
+        method: str,
+        url: str,
+        headers: dict | None,
+        content: bytes | None,
+        data: dict | None = None,
+        files: dict | None = None,
     ) -> HttpResponse | None:
         if self.requests_sent >= self.budget:
             raise BudgetExceeded(f"request budget of {self.budget} exhausted")
@@ -96,7 +104,7 @@ class HttpClient:
                 self.requests_sent += 1
                 start = time.monotonic()
                 try:
-                    return await self._send_once(method, url, headers, content, start)
+                    return await self._send_once(method, url, headers, content, start, data, files)
                 except httpx.TransportError:
                     self.exchanges.append(Exchange(method, url, 0, time.monotonic() - start))
                     if attempt == 2:
@@ -104,9 +112,18 @@ class HttpClient:
                     await asyncio.sleep(0.5 * (2**attempt))
 
     async def _send_once(
-        self, method: str, url: str, headers: dict | None, content: bytes | None, start: float
+        self,
+        method: str,
+        url: str,
+        headers: dict | None,
+        content: bytes | None,
+        start: float,
+        data: dict | None = None,
+        files: dict | None = None,
     ) -> HttpResponse:
-        request = self._client.build_request(method, url, headers=headers, content=content)
+        request = self._client.build_request(
+            method, url, headers=headers, content=content, data=data, files=files
+        )
         response = await self._client.send(request, stream=True)
         chunks: list[bytes] = []
         size = 0
