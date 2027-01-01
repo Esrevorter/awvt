@@ -23,10 +23,17 @@ class Agent:
     scope: the guard and budget are enforced below the planner.
     """
 
-    def __init__(self, cfg: Config, authorize: bool = False, advisor: Advisor | None = None):
+    def __init__(
+        self,
+        cfg: Config,
+        authorize: bool = False,
+        advisor: Advisor | None = None,
+        on_event=None,
+    ):
         self.cfg = cfg
         self.authorize = authorize
         self.advisor = advisor
+        self.on_event = on_event
 
     async def scan(self) -> ScanResult:
         if not self.authorize or not self.cfg.authorization.confirmed:
@@ -42,8 +49,13 @@ class Agent:
         params: list = []
         started = time.monotonic()
 
+        def emit(stage: str, message: str) -> None:
+            if self.on_event is not None:
+                self.on_event(stage, message)
+
         def log(stage: str, decision: str, reason: str) -> None:
             result.decisions.append(Decision(stage, decision, reason))
+            emit(stage, f"{decision} — {reason}")
 
         log("authorization", "granted",
             f"owner={cfg.authorization.owner!r} reference={cfg.authorization.reference!r}")
@@ -51,7 +63,10 @@ class Agent:
             f"hosts={sorted(scope.allowed)} exclude_paths={scope.exclude_paths} "
             f"budget={cfg.scope.request_budget} rps={cfg.limits.requests_per_second}")
         try:
-            crawl_result = await crawl(client, scope, cfg.scope)
+            crawl_result = await crawl(
+                client, scope, cfg.scope,
+                on_page=lambda url, status, depth: emit("crawl", f"[{status}] {url}"),
+            )
             pages, params = crawl_result.pages, crawl_result.params
             log("crawl", f"{len(pages)} page(s)",
                 f"{len(params)} injectable parameter(s); robots respected={cfg.scope.respect_robots}")
@@ -63,6 +78,7 @@ class Agent:
             planner = Planner(cfg)
             plan = planner.plan_passive(origins, len(pages)) + planner.plan_active(origins, params)
             if self.advisor is not None:
+                emit("advisor", f"consulting {getattr(self.advisor, 'model', 'LLM advisor')} (may take up to a minute)...")
                 observations = {
                     "profile": cfg.profile,
                     "tech": result.tech,
@@ -79,6 +95,7 @@ class Agent:
                 log("plan", planned.check_id, planned.reason)
             for planned in plan:
                 check = CHECKS[planned.check_id]
+                emit("execute", f"running {planned.check_id}...")
                 try:
                     findings = await check.run(ctx, **planned.args)
                 except BudgetExceeded:
