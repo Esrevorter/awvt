@@ -96,6 +96,7 @@ class Form:
     action: str
     method: str
     inputs: list[FormInput] = field(default_factory=list)
+    enctype: str = "application/x-www-form-urlencoded"
 
 
 @dataclass
@@ -116,9 +117,12 @@ class Param:
     name: str
     sample: str
     source: str = "query"
+    method: str = "GET"
+    form_fields: dict = field(default_factory=dict)
+    enctype: str = "application/x-www-form-urlencoded"
 
     def key(self) -> tuple:
-        return (self.url.split("?")[0], self.name)
+        return (self.url.split("?")[0], self.name, self.method)
 
 
 @dataclass
