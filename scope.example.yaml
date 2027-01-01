@@ -28,3 +28,9 @@ active:
 report:
   out_dir: reports
   formats: [json, markdown]
+advisor:
+  provider: none            # none | qwen (OAuth, needs Plus/Pro) | qwen-api (API key)
+  model: ""                 # default: qwen3.8-max (qwen) / qwen-plus (qwen-api)
+  base_url: ""              # override the OpenAI-compatible endpoint
+  api_key_env: DASHSCOPE_API_KEY
+  timeout_seconds: 30
