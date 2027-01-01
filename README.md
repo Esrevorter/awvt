@@ -110,9 +110,13 @@ awvt checks                             list checks and their minimum profiles
 awvt login                              Qwen OAuth sign-in (device flow, Plus/Pro)
 awvt logout                             revoke and remove stored Qwen credentials
 awvt scan -c scope.yaml [--authorize] [--profile passive|safe|extended]
-          [--advisor none|qwen|qwen-api] [--dry-run] [--out DIR]
+          [--advisor none|qwen|qwen-api] [--dry-run] [--out DIR] [--quiet]
           [--fail-on none|info|low|medium|high|critical]
 ```
+
+Live progress (crawled pages, advisor consultation, per-check status) is printed
+to stderr with timestamps; pass `--quiet` to suppress it. Reports and the final
+summary go to stdout, so piping stdout stays clean.
 
 Exit codes: `0` success (or findings below `--fail-on`), `1` findings at/above
 `--fail-on` (default `high`), `2` config/authorization error.
