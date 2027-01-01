@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .advisor import AdvisorAuthError, QwenAdvisor
 from .agent import Agent
 from .checks import CHECKS
 from .config import AuthorizationError, ConfigError, PROFILES, load_config
 from .models import Severity
+from .oauth import QwenOAuthClient, QwenOAuthError
 from .planner import Planner
 from .reporting import write_reports
 from .scope import ScopeGuard
@@ -45,6 +47,12 @@ active:
 report:
   out_dir: reports
   formats: [json, markdown]
+advisor:
+  provider: none            # none | qwen (OAuth, needs Plus/Pro) | qwen-api (API key)
+  model: ""                 # default: qwen3.8-max (qwen) / qwen-plus (qwen-api)
+  base_url: ""              # override the OpenAI-compatible endpoint
+  api_key_env: DASHSCOPE_API_KEY
+  timeout_seconds: 30
 """
 
 
@@ -65,6 +73,43 @@ def _cmd_checks(_args) -> int:
     return 0
 
 
+def _cmd_login(_args) -> int:
+    print("Qwen OAuth requires a Qwen account with an active Plus/Pro subscription (chat.qwen.ai).")
+    client = QwenOAuthClient()
+
+    def prompt(url: str, code: str) -> None:
+        print("Open this URL in a browser and sign in with your Qwen account:")
+        print(f"  {url}")
+        print(f"User code: {code}")
+        print("Waiting for authorization... (Ctrl+C to cancel)")
+
+    try:
+        client.login(on_prompt=prompt)
+    except QwenOAuthError as exc:
+        print(f"login failed: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("login cancelled")
+        return 2
+    try:
+        info = client.userinfo(client.access_token())
+        who = info.get("name") or info.get("email") or info.get("sub", "unknown")
+        print(f"logged in as {who} (plan: {info.get('member_type', 'unknown')})")
+    except Exception:
+        print("logged in (could not fetch account info)")
+    print(f"credentials stored at {client.store.path} (mode 0600)")
+    client.close()
+    return 0
+
+
+def _cmd_logout(_args) -> int:
+    client = QwenOAuthClient()
+    client.logout()
+    client.close()
+    print("Qwen credentials revoked and removed")
+    return 0
+
+
 def _cmd_scan(args) -> int:
     try:
         cfg = load_config(args.config)
@@ -75,6 +120,8 @@ def _cmd_scan(args) -> int:
         cfg.profile = args.profile
     if args.out:
         cfg.report.out_dir = args.out
+    if args.advisor:
+        cfg.advisor.provider = args.advisor
     if args.dry_run:
         scope = ScopeGuard(cfg.scope)
         planner = Planner(cfg)
@@ -93,11 +140,23 @@ def _cmd_scan(args) -> int:
             file=sys.stderr,
         )
         return 2
+    advisor = None
+    if cfg.advisor.provider != "none":
+        advisor = QwenAdvisor(cfg.advisor)
+        try:
+            advisor.preflight()
+        except AdvisorAuthError as exc:
+            print(f"advisor unavailable: {exc}", file=sys.stderr)
+            advisor.close()
+            return 2
     try:
-        result = asyncio.run(Agent(cfg, authorize=True).scan())
+        result = asyncio.run(Agent(cfg, authorize=True, advisor=advisor).scan())
     except AuthorizationError as exc:
         print(f"authorization error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if advisor is not None:
+            advisor.close()
     paths = write_reports(result, cfg)
     stats = result.stats
     counts = stats.get("findings_by_severity", {})
@@ -134,12 +193,20 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--profile", choices=PROFILES)
     p_scan.add_argument("--out", help="report output directory")
     p_scan.add_argument("--dry-run", action="store_true", help="show the plan without sending requests")
+    p_scan.add_argument("--advisor", choices=["none", "qwen", "qwen-api"],
+                        help="LLM planning advisor: qwen (OAuth subscription) or qwen-api (API key)")
     p_scan.add_argument("--fail-on", choices=["none", *Severity._value2member_map_], default="high",
                         help="exit code 1 when a finding at or above this severity exists")
     p_scan.set_defaults(func=_cmd_scan)
 
     p_checks = sub.add_parser("checks", help="list available checks")
     p_checks.set_defaults(func=_cmd_checks)
+
+    p_login = sub.add_parser("login", help="sign in with Qwen OAuth (device flow, Plus/Pro subscription)")
+    p_login.set_defaults(func=_cmd_login)
+
+    p_logout = sub.add_parser("logout", help="revoke and remove stored Qwen credentials")
+    p_logout.set_defaults(func=_cmd_logout)
 
     args = parser.parse_args(argv)
     return args.func(args)
