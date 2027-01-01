@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
@@ -110,6 +111,17 @@ def _cmd_logout(_args) -> int:
     return 0
 
 
+def _progress_printer(quiet: bool):
+    if quiet:
+        return None
+
+    def emit(stage: str, message: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        print(f"[{stamp}] {stage}: {message}", file=sys.stderr, flush=True)
+
+    return emit
+
+
 def _cmd_scan(args) -> int:
     try:
         cfg = load_config(args.config)
@@ -150,7 +162,9 @@ def _cmd_scan(args) -> int:
             advisor.close()
             return 2
     try:
-        result = asyncio.run(Agent(cfg, authorize=True, advisor=advisor).scan())
+        result = asyncio.run(
+            Agent(cfg, authorize=True, advisor=advisor, on_event=_progress_printer(args.quiet)).scan()
+        )
     except AuthorizationError as exc:
         print(f"authorization error: {exc}", file=sys.stderr)
         return 2
@@ -193,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--profile", choices=PROFILES)
     p_scan.add_argument("--out", help="report output directory")
     p_scan.add_argument("--dry-run", action="store_true", help="show the plan without sending requests")
+    p_scan.add_argument("--quiet", action="store_true", help="suppress live progress output on stderr")
     p_scan.add_argument("--advisor", choices=["none", "qwen", "qwen-api"],
                         help="LLM planning advisor: qwen (OAuth subscription) or qwen-api (API key)")
     p_scan.add_argument("--fail-on", choices=["none", *Severity._value2member_map_], default="high",
