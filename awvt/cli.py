@@ -52,7 +52,7 @@ advisor:
   model: ""                 # default: qwen3.8-max (qwen) / qwen-plus (qwen-api)
   base_url: ""              # override the OpenAI-compatible endpoint
   api_key_env: DASHSCOPE_API_KEY
-  timeout_seconds: 30
+  timeout_seconds: 60
 """
 
 
