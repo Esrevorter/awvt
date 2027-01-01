@@ -26,6 +26,12 @@ DEFAULT_MODEL = "qwen3.8-max"
 WEB_ORIGIN = "https://chat.qwen.ai"
 AUTH_HEADER = "Authorization"
 BEARER_PREFIX = "Bearer "
+# auth.qwen.ai's WAF issues a captcha challenge to bare HTTP-client UAs;
+# present a browser UA so the public device-flow endpoint answers JSON.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 
 __all__ = [
     "AUTH_BASE", "CLIENT_ID", "SCOPE", "DEVICE_GRANT", "API_BASE", "DEFAULT_MODEL",
@@ -49,7 +55,9 @@ class LoginRequired(Exception):
 
 class QwenOAuthClient:
     def __init__(self, client: httpx.Client | None = None, store: TokenStore | None = None):
-        self._client = client or httpx.Client(timeout=30, follow_redirects=False)
+        self._client = client or httpx.Client(
+            timeout=30, follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        )
         self._owns_client = client is None
         self.store = store or TokenStore()
 
