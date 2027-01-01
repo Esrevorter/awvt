@@ -26,7 +26,7 @@ import re
 import httpx
 
 from .config import AdvisorCfg
-from .oauth import API_BASE, AUTH_HEADER, BEARER_PREFIX, DEFAULT_MODEL, LoginRequired, QwenOAuthClient
+from .oauth import API_BASE, AUTH_HEADER, BEARER_PREFIX, DEFAULT_MODEL, USER_AGENT, LoginRequired, QwenOAuthClient
 from .planner import PlannedCheck
 from .utils import base_url
 
@@ -80,7 +80,9 @@ class QwenAdvisor:
         self.base_url = (cfg.base_url or default_base).rstrip("/")
         self.api_key_env = cfg.api_key_env
         self._oauth = oauth or QwenOAuthClient()
-        self._http = http or httpx.Client(timeout=cfg.timeout_seconds, follow_redirects=False)
+        self._http = http or httpx.Client(
+            timeout=cfg.timeout_seconds, follow_redirects=False, headers={"User-Agent": USER_AGENT}
+        )
         self._owns_http = http is None
         self.last_error: str | None = None
 
