@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 
+from ..inject import send_param
 from ..models import Finding, Param, Severity
-from ..utils import mutate_param, snippet
+from ..utils import snippet
 from .base import Check, ScanContext, register
 
 CANARY = "https://awvt-redirect.invalid/probe"
@@ -23,15 +24,14 @@ class RedirectCheck(Check):
     async def run(self, ctx: ScanContext, params: list[Param]) -> list[Finding]:
         findings: list[Finding] = []
         for param in params:
-            url = mutate_param(param.url, param.name, CANARY)
-            resp = await ctx.client.get(url)
+            resp = await send_param(ctx.client, param, CANARY)
             if resp is None:
                 continue
             location = resp.header("location")
             if resp.status in REDIRECT_CODES and CANARY in location:
                 findings.append(Finding(
                     check_id=self.id, title="Open redirect",
-                    severity=Severity.HIGH, url=url, param=param.name, cwe="CWE-601",
+                    severity=Severity.HIGH, url=resp.url, param=param.name, cwe="CWE-601",
                     detail=f"Parameter '{param.name}' controls the redirect target; the server redirected to an arbitrary external URL (not followed).",
                     evidence=f"HTTP {resp.status} Location: {location}",
                     remediation="Allowlist redirect targets or use relative paths / indirect reference maps.",
@@ -42,7 +42,7 @@ class RedirectCheck(Check):
                 if match:
                     findings.append(Finding(
                         check_id=self.id, title="Client-side open redirect",
-                        severity=Severity.MEDIUM, url=url, param=param.name, cwe="CWE-601",
+                        severity=Severity.MEDIUM, url=resp.url, param=param.name, cwe="CWE-601",
                         detail=f"Parameter '{param.name}' is embedded in a client-side redirect mechanism.",
                         evidence=snippet(resp.body, CANARY),
                         remediation="Validate redirect destinations server-side; avoid user-controlled location assignments.",

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 
+from ..inject import send_param
 from ..models import Finding, Param, Severity
-from ..utils import mutate_param, snippet
+from ..utils import snippet
 from .base import Check, ScanContext, register
 
 PAYLOADS = [
@@ -23,15 +24,14 @@ class TraversalCheck(Check):
         findings: list[Finding] = []
         for param in params:
             for payload, signature in PAYLOADS:
-                url = mutate_param(param.url, param.name, payload)
-                resp = await ctx.client.get(url)
+                resp = await send_param(ctx.client, param, payload)
                 if resp is None:
                     continue
                 match = signature.search(resp.body)
                 if match:
                     findings.append(Finding(
                         check_id=self.id, title="Path traversal reads system file",
-                        severity=Severity.HIGH, url=url, param=param.name, cwe="CWE-22",
+                        severity=Severity.HIGH, url=resp.url, param=param.name, cwe="CWE-22",
                         detail=f"Parameter '{param.name}' accepts traversal sequences and returned content matching a well-known system file. Read-only probe; nothing was modified.",
                         evidence=snippet(resp.body, match.group(0)),
                         remediation="Resolve paths against a fixed base directory; reject traversal sequences and use indirect file references.",
