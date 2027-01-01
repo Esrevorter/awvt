@@ -50,7 +50,7 @@ class CrawlResult:
     params: list[Param]
 
 
-async def crawl(client: HttpClient, scope: ScopeGuard, cfg: ScopeCfg) -> CrawlResult:
+async def crawl(client: HttpClient, scope: ScopeGuard, cfg: ScopeCfg, on_page=None) -> CrawlResult:
     if cfg.respect_robots:
         await _load_robots(client, scope)
     pages: list[Page] = []
@@ -75,6 +75,8 @@ async def crawl(client: HttpClient, scope: ScopeGuard, cfg: ScopeCfg) -> CrawlRe
             raw_headers=resp.raw_headers,
         )
         pages.append(page)
+        if on_page is not None:
+            on_page(url, resp.status, depth)
         for name, value in parse_qsl(urlsplit(url).query, keep_blank_values=True):
             key = (base_url(url), name)
             params.setdefault(key, Param(base_url(url), name, value, "query"))
