@@ -20,7 +20,7 @@ def vuln_app():
     app.stop()
 
 
-def make_cfg(base_url: str, profile: str = "extended", **scope_overrides) -> Config:
+def make_cfg(base_url: str, profile: str = "extended", allow_post: bool = False, **scope_overrides) -> Config:
     scope_kwargs = dict(
         targets=[base_url],
         max_pages=30,
@@ -34,7 +34,7 @@ def make_cfg(base_url: str, profile: str = "extended", **scope_overrides) -> Con
         authorization=Authorization(confirmed=True, owner="awvt test suite", reference="local-demo"),
         scope=scope,
         limits=Limits(requests_per_second=100, concurrency=4, timeout_seconds=10),
-        active=ActiveCfg(time_probe_seconds=1, max_time_probe_params=5),
+        active=ActiveCfg(allow_form_post=allow_post, time_probe_seconds=1, max_time_probe_params=8),
         report=ReportCfg(out_dir="reports", formats=["json", "markdown"]),
         profile=profile,
     )
