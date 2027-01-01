@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 
+from ..inject import send_param
 from ..models import Finding, Param, Severity
-from ..utils import mutate_param, rand_token, snippet
+from ..utils import rand_token, snippet
 from .base import Check, ScanContext, register
 
 SCRIPT_BLOCK_RE = re.compile(r"<script[^>]*>(.*?)</script>", re.S | re.I)
@@ -30,25 +31,23 @@ class ReflectionCheck(Check):
         findings: list[Finding] = []
         for param in params:
             canary = f"<{rand_token(8)}>"
-            url = mutate_param(param.url, param.name, canary)
-            resp = await ctx.client.get(url)
+            resp = await send_param(ctx.client, param, canary)
             if resp is not None and resp.is_html and canary in resp.body:
                 context = "script" if _in_script(resp.body, canary) else "HTML"
                 findings.append(Finding(
                     check_id=self.id, title="Unescaped reflection of input (reflected XSS)",
-                    severity=Severity.HIGH, url=url, param=param.name, cwe="CWE-79",
-                    detail=f"A unique angle-bracket canary injected via '{param.name}' was reflected unescaped in a {context} context.",
+                    severity=Severity.HIGH, url=resp.url, param=param.name, cwe="CWE-79",
+                    detail=f"A unique angle-bracket canary injected via '{param.name}' ({param.method}) was reflected unescaped in a {context} context.",
                     evidence=snippet(resp.body, canary),
                     remediation="Apply context-aware output encoding; enforce a Content-Security-Policy.",
                 ))
                 continue
             token = rand_token(10)
-            url2 = mutate_param(param.url, param.name, token)
-            resp2 = await ctx.client.get(url2)
+            resp2 = await send_param(ctx.client, param, token)
             if resp2 is not None and resp2.is_html and _in_script(resp2.body, token):
                 findings.append(Finding(
                     check_id=self.id, title="Input reflected inside script context",
-                    severity=Severity.MEDIUM, url=url2, param=param.name, cwe="CWE-79",
+                    severity=Severity.MEDIUM, url=resp2.url, param=param.name, cwe="CWE-79",
                     confidence="suspected",
                     detail=f"Alphanumeric canary via '{param.name}' appears inside a <script> block; JS string-breakout may be possible.",
                     evidence=snippet(resp2.body, token),
